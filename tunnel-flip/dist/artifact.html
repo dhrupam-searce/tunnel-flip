@@ -1,0 +1,844 @@
+<title>Tunnel Flip</title>
+<style>
+/* Layout: full-screen canvas, HUD in the top corners, one centred start/result panel.
+   Single dark neon-blue look by choice. Blue is the world; warm colours are danger; green/violet are pickups. */
+:root {
+  color-scheme: dark;
+  --bg: #02030f;
+  --panel: #050b24;
+  --fg: #e9fbff;
+  --dim: #7f9bd1;
+  --neon: #19b8ff;      /* rings, UI accent */
+  --deep: #1447ff;      /* glow, secondary blue */
+  --block: #ff2e88;
+  --mover: #ff9a2e;
+  --drop: #ff5a4d;
+  --boost: #5dff9b;
+  --agile: #b388ff;
+  --player: #ffc83d;
+  --display: "Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--display); overflow: hidden; }
+#game { position: fixed; inset: 0; }
+#game canvas { display: block; width: 100%; height: 100%; }
+#flash { position: fixed; inset: 0; background: var(--fg); opacity: 0; pointer-events: none; }
+#flash.go { animation: flash 0.45s ease-out; }
+@keyframes flash { from { opacity: 0.75; } to { opacity: 0; } }
+
+/* HUD */
+#hud, #hud2 {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 16px);
+  display: flex; flex-direction: column; gap: 2px;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 10px var(--deep), 0 0 2px var(--bg);
+  pointer-events: none;
+}
+#hud { left: max(20px, env(safe-area-inset-left, 0px)); }
+#hud2 { right: max(20px, env(safe-area-inset-right, 0px)); text-align: right; align-items: flex-end; }
+.label { color: var(--dim); font-size: 12px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; }
+.big { font-family: var(--mono); font-size: 34px; font-weight: 700; line-height: 1.1; color: var(--fg); }
+.big small { font-size: 16px; color: var(--dim); }
+.mid { font-family: var(--mono); font-size: 18px; }
+.tag { font-family: var(--mono); font-weight: 700; letter-spacing: 0.1em; font-size: 16px; margin-top: 6px; }
+#boost { color: var(--boost); text-shadow: 0 0 12px var(--boost); }
+#agile { color: var(--agile); text-shadow: 0 0 12px var(--agile); }
+#pips { color: var(--neon); font-size: 26px; letter-spacing: 0.2em; text-shadow: 0 0 12px var(--neon); }
+#sectors { position: fixed; inset: 0; pointer-events: none; }
+#sectors span {
+  position: absolute; transform: translate(-50%, -50%);
+  min-width: 38px; height: 38px; line-height: 36px; box-sizing: border-box; text-align: center;
+  font-family: var(--mono); font-size: 18px; font-weight: 700; color: var(--fg);
+  background: rgba(5, 11, 36, 0.85); border: 1px solid var(--neon); border-radius: 8px;
+  box-shadow: 0 0 12px rgba(25, 184, 255, 0.55), inset 0 0 10px rgba(20, 71, 255, 0.45);
+  text-shadow: 0 0 8px var(--neon);
+  transition: opacity 0.15s, transform 0.15s, background 0.15s, box-shadow 0.15s;
+}
+#sectors.empty span { opacity: 0.3; }
+#sectors span.hit {
+  transform: translate(-50%, -50%) scale(1.25); background: var(--drop); border-color: var(--fg); color: var(--bg);
+  text-shadow: none; box-shadow: 0 0 26px var(--drop);
+}
+#hint {
+  position: fixed; left: 0; right: 0; top: calc(env(safe-area-inset-top, 0px) + 18px);
+  text-align: center; font-size: 15px; color: var(--fg); letter-spacing: 0.06em;
+  text-shadow: 0 0 10px var(--deep); pointer-events: none; opacity: 0;
+}
+#hint.go { animation: hint 5s ease-out; }
+@keyframes hint { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+
+/* start / result panel */
+#msg {
+  position: fixed; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  padding-block: 16px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: radial-gradient(ellipse at center, rgba(2, 3, 15, 0.82) 0%, rgba(2, 3, 15, 0.35) 60%, rgba(2, 3, 15, 0) 100%);
+  text-align: center;
+}
+.panel { display: flex; flex-direction: column; align-items: center; gap: 18px; max-width: 720px; min-width: 0; }
+#msgTitle {
+  margin: 0; font-size: clamp(40px, 9vw, 96px); font-weight: 800; line-height: 1;
+  letter-spacing: 0.14em; margin-right: -0.14em; text-transform: uppercase; color: var(--fg);
+  text-shadow: 0 0 6px var(--fg), 0 0 18px var(--neon), 0 0 46px var(--deep), 0 0 90px var(--deep);
+}
+#msgText { margin: 0; font-size: 18px; line-height: 1.6; color: var(--fg); max-width: 56ch; }
+#msgText b { color: var(--neon); font-family: var(--mono); font-size: 1.5em; text-shadow: 0 0 14px var(--neon); }
+#msgText .new { color: var(--boost); text-shadow: 0 0 12px var(--boost); font-weight: 700; letter-spacing: 0.12em; }
+#menu { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; }
+#menu button {
+  display: grid; grid-template-columns: auto 1fr; column-gap: 14px; align-items: center; text-align: left;
+  width: 290px; max-width: 100%; padding: 16px 18px;
+  font: inherit; color: var(--fg); background: var(--panel);
+  border: 1px solid var(--neon); border-radius: 10px; cursor: pointer;
+  box-shadow: 0 0 14px rgba(25, 184, 255, 0.35), inset 0 0 18px rgba(20, 71, 255, 0.25);
+  transition: transform 0.12s, box-shadow 0.12s, background 0.12s;
+}
+#menu button kbd { grid-row: span 2; font-size: 20px; padding: 6px 12px; }
+#menu button strong { font-size: 20px; letter-spacing: 0.08em; text-transform: uppercase; }
+#menu button span { color: var(--dim); font-size: 14px; }
+#menu button:hover, #menu button:focus-visible {
+  outline: none; transform: translateY(-2px); background: #0a1a4a;
+  box-shadow: 0 0 26px var(--neon), inset 0 0 22px rgba(25, 184, 255, 0.35);
+}
+#legend { display: flex; flex-direction: column; gap: 10px; font-size: 14px; color: var(--dim); }
+#legend div { display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: center; align-items: center; }
+#legend span { display: inline-flex; align-items: center; gap: 8px; }
+#legend i { width: 12px; height: 12px; border-radius: 3px; background: var(--c); box-shadow: 0 0 10px var(--c); }
+#best { margin: 0; font-family: var(--mono); font-size: 14px; color: var(--dim); letter-spacing: 0.12em; text-transform: uppercase; }
+kbd {
+  font-family: var(--mono); font-size: 0.95em; color: var(--fg);
+  border: 1px solid var(--neon); border-radius: 5px; padding: 2px 8px; background: var(--panel);
+  box-shadow: 0 0 8px rgba(25, 184, 255, 0.4);
+}
+@media (prefers-reduced-motion: reduce) { #flash.go { animation: none; } #menu button { transition: none; } }
+</style>
+
+<div id="game"></div>
+<div id="flash"></div>
+<div id="hud">
+  <span class="label">Distance</span>
+  <span class="big"><span id="score">0</span><small> m</small></span>
+  <span class="label">Speed</span>
+  <span class="mid" id="speed">0</span>
+  <span class="tag" id="boost" hidden>BOOST <span id="boostTime">0.0</span>s</span>
+  <span class="tag" id="agile" hidden>AGILE <span id="agileTime">0.0</span>s</span>
+</div>
+<div id="hud2">
+  <span class="label" id="roundLabel">Best</span>
+  <span class="mid" id="bestHud">0 m</span>
+  <span class="label" id="dropsLabel" hidden>Drops ready</span>
+  <span id="pips" hidden></span>
+</div>
+<div id="sectors" hidden></div>
+<div id="hint"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> rotate &nbsp;&nbsp; <kbd>Space</kbd> flip across</div>
+<div id="msg">
+  <div class="panel">
+    <h1 id="msgTitle">Tunnel Flip</h1>
+    <p id="msgText"></p>
+    <div id="menu">
+      <button id="btnSolo" type="button"><kbd>1</kbd><strong>Solo</strong><span>Run as far as you can</span></button>
+      <button id="btnVersus" type="button"><kbd>2</kbd><strong>With a friend</strong><span>One runs, one drops blocks</span></button>
+    </div>
+    <div id="legend">
+      <div><span><kbd>&larr;</kbd> <kbd>&rarr;</kbd> Rotate</span><span><kbd>Space</kbd> Flip across</span><span><kbd>R</kbd> Restart</span><span><kbd>M</kbd> Menu</span></div>
+      <div>
+        <span><i style="--c: var(--block)"></i>Slides down the wall</span>
+        <span><i style="--c: var(--mover)"></i>Swings, can fall</span>
+        <span><i style="--c: var(--boost)"></i>Boost: fast, unbreakable</span>
+        <span><i style="--c: var(--agile)"></i>Agile: quick turns</span>
+      </div>
+    </div>
+    <p id="best"></p>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+<script>
+'use strict';
+
+// ---------- shared contract: config, state, update(dt), render() ----------
+const config = {
+  radius: 5,            // tunnel radius
+  ringSpacing: 4,       // distance between rings
+  ringCount: 40,
+  railCount: 8,         // neon strips along the wall
+  playerZ: -8,          // fixed depth of the player (camera sits at z = 0)
+  playerSize: 0.45,
+  rotateSpeed: 3.2,     // radians per second
+  flipTime: 0.18,       // seconds to cross the tunnel
+  startSpeed: 22,
+  accel: 0.7,           // speed gained per second
+  maxSpeed: 70,
+  obstacleGap: 18,      // distance between obstacles at the start
+  gapMin: 11,           // gap shrinks to this over time
+  gapShrink: 0.12,      // gap lost per second
+  obstacleDepth: 1.7,   // how far a block sticks out from the wall
+  blockLength: 1.4,     // how long a block is along the tunnel
+  arcMin: 1.4,          // big block arc length, radians
+  arcMax: 3.2,
+  spawnZ: -150,
+  // small loose blocks: start with a push, swing like pendulums, can fall off the ceiling
+  movingAfter: 6,       // seconds before the first one can appear
+  movingChanceMax: 0.55,
+  movingRamp: 30,       // seconds to reach the max chance
+  movingArcMin: 0.6,
+  movingArcMax: 1.0,
+  movingSpinMin: 0.9,   // starting push, radians per second
+  movingSpinMax: 2.0,
+  // physics
+  drumFactor: 0.5,      // tunnel spins the opposite way at this share of the player's turn speed
+  gravity: 0.9,         // pull towards the bottom of the tunnel, radians per second squared
+  dragBig: 1.6,         // how firmly a big block sticks to the wall
+  dragSmall: 0.3,       // small blocks are loose
+  fallZ: -90,           // small blocks can only drop once they are this close
+  fallRate: 0.35,       // chance per second that a small block on the ceiling lets go
+  fallShake: 1.2,       // spinning the tunnel shakes them loose faster
+  fallGravity: 40,      // straight-down acceleration of a falling block
+  // boost pickup: invincible + faster
+  boostFirst: 90,
+  boostEveryMin: 160,
+  boostEveryMax: 260,
+  boostTime: 5,
+  boostSpeed: 1.7,
+  boostRotate: 1.35,
+  // agile pickup: much faster left/right, but you can still crash
+  agileFirst: 45,
+  agileEveryMin: 110,
+  agileEveryMax: 190,
+  agileTime: 6,
+  agileRotate: 2,
+  pickupReach: 0.45,    // radians either side of the gem that still collects it
+  // play with a friend: one runs, the other drops blocks with keys 1-8
+  versusGapMult: 2.2,
+  dropZ: -75,
+  dropArc: 1.0,
+  dropMax: 3,
+  dropRecharge: 0.8,
+  // look and feel (no effect on gameplay)
+  bloom: true,          // neon glow; press B to toggle if the machine is slow
+  bloomStrength: 0.75,
+  bloomRadius: 0.45,
+  bloomThreshold: 0.6,
+  curve: 0.0022,        // how far the tunnel bends in the distance (0 = straight)
+  curveSpeed: 0.22,     // how quickly the bend wanders
+  idleSpeed: 9,         // drift speed behind the start screen
+  streaks: 220,         // speed lines
+  cameraRoll: 0.035,    // camera leans into the spin
+  shakeTime: 0.5,
+};
+
+const state = {
+  mode: 'menu',         // 'menu' | 'ready' | 'playing' | 'dead'
+  game: 'solo',         // 'solo' | 'versus'
+  versus: { round: 1, dist: [0, 0] },   // round 1: player 1 runs. round 2: player 2 runs.
+  best: 0,
+  clock: 0,             // always running, drives ambient motion
+  time: 0,
+  speed: config.startSpeed,
+  distance: 0,
+  angle: -Math.PI / 2,  // player position around the wall (bottom)
+  flipT: -1,            // -1 = not flipping, otherwise 0..1
+  drumAngle: 0,         // tunnel rotation
+  drumVel: 0,
+  nextSpawn: 0,
+  boost: 0,
+  nextBoost: config.boostFirst,
+  agile: 0,
+  nextAgile: config.agileFirst,
+  drops: config.dropMax,
+  smashed: 0,
+  shake: 0,
+  keys: { left: false, right: false },
+  rings: [],
+  obstacles: [],        // { mesh, angle (centre), length, spin, drag, small, fall: 0 wall | 1 falling | 2 landed, fallY, fallVel, fallMax }
+  pickups: [],          // { mesh, angle, type: 'boost' | 'agile' }
+};
+
+const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------- scene ----------
+const css = getComputedStyle(document.documentElement);
+const colour = (name) => new THREE.Color(css.getPropertyValue(name).trim());
+const C = {
+  bg: colour('--bg'), neon: colour('--neon'), deep: colour('--deep'), block: colour('--block'), mover: colour('--mover'),
+  drop: colour('--drop'), boost: colour('--boost'), agile: colour('--agile'), player: colour('--player'), white: new THREE.Color('#ffffff'),
+};
+
+const host = document.getElementById('game');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+host.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = C.bg;
+scene.fog = new THREE.Fog(C.bg, 25, 145);
+
+const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 300);
+
+// The tunnel is straight for the game logic. The bend is purely visual: every material
+// pushes its vertices sideways by (bend * depth squared), so far things curve away.
+const bend = { value: new THREE.Vector2() };
+function bendable(material) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uBend = bend;
+    shader.vertexShader = 'uniform vec2 uBend;\n' + shader.vertexShader.replace('#include <project_vertex>',
+      'vec4 mvPosition = modelViewMatrix * vec4( transformed, 1.0 );\n' +
+      'mvPosition.xy += uBend * mvPosition.z * mvPosition.z;\n' +
+      'gl_Position = projectionMatrix * mvPosition;');
+  };
+  return material;
+}
+const glow = (c, intensity, extra = {}) => bendable(new THREE.MeshPhongMaterial(Object.assign(
+  { color: c.clone().multiplyScalar(0.25), emissive: c.clone(), emissiveIntensity: intensity, specular: 0x1a1a2a, shininess: 20 }, extra)));
+
+// lights: one riding with the camera, one on the player (lights the wall under it)
+scene.add(new THREE.AmbientLight(0x2a3f7a, 0.35));
+const headLight = new THREE.PointLight(0x7fb6ff, 0.6, 70);
+headLight.position.set(0, 0, -12);
+scene.add(headLight);
+
+const tunnelLength = config.ringCount * config.ringSpacing;
+
+// wall: a textured tube around everything, panels and circuit lines drawn on a canvas
+function makeWallTexture() {
+  const size = 512, cells = 4, cell = size / cells;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#020718';
+  g.fillRect(0, 0, size, size);
+  for (let cx = 0; cx < cells; cx++) for (let cy = 0; cy < cells; cy++) {
+    const x = cx * cell, y = cy * cell;
+    if (Math.random() < 0.3) { g.fillStyle = 'rgba(28,110,255,' + (0.06 + Math.random() * 0.12).toFixed(2) + ')'; g.fillRect(x + 6, y + 6, cell - 12, cell - 12); }
+    g.strokeStyle = '#0b2f7d'; g.lineWidth = 2;
+    g.strokeRect(x + 5, y + 5, cell - 10, cell - 10);
+    g.strokeStyle = '#2fb4ff'; g.lineWidth = 2;        // short bright circuit dashes
+    for (let k = 0; k < 2; k++) {
+      const px = x + 16 + Math.random() * (cell - 48), py = y + 16 + Math.random() * (cell - 32);
+      g.beginPath(); g.moveTo(px, py);
+      if (Math.random() < 0.5) g.lineTo(px + 14 + Math.random() * 18, py); else g.lineTo(px, py + 10 + Math.random() * 14);
+      g.stroke();
+    }
+    g.fillStyle = '#1c7dff';                            // rivets
+    for (const [dx, dy] of [[11, 11], [cell - 13, 11], [11, cell - 13], [cell - 13, cell - 13]]) g.fillRect(x + dx, y + dy, 3, 3);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 8);
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return tex;
+}
+const wallTex = makeWallTexture();
+const wallTile = tunnelLength / wallTex.repeat.y;       // length of one texture tile along the tunnel
+const wallGeo = new THREE.CylinderGeometry(config.radius + 0.3, config.radius + 0.3, tunnelLength, 48, 48, true);
+wallGeo.rotateX(Math.PI / 2);
+const wall = new THREE.Mesh(wallGeo, bendable(new THREE.MeshPhongMaterial({
+  map: wallTex, color: 0x2a4488, emissive: 0xffffff, emissiveMap: wallTex, emissiveIntensity: 0.45, side: THREE.BackSide, shininess: 10, specular: 0x111122 })));
+wall.position.z = -tunnelLength / 2 - 1;
+scene.add(wall);
+
+// rings: thin neon tubes, with a heavier structural rib every fourth one
+const ringMat = glow(C.neon, 0.9, { specular: 0xffffff, shininess: 80 });
+const ribMat = bendable(new THREE.MeshPhongMaterial({ color: 0x0c2260, emissive: C.deep.clone(), emissiveIntensity: 0.35, specular: 0xbfe3ff, shininess: 110 }));
+const ringGeo = new THREE.TorusGeometry(config.radius, 0.085, 10, 72);
+const ribGeo = new THREE.TorusGeometry(config.radius + 0.05, 0.27, 12, 72);
+for (let i = 0; i < config.ringCount; i++) {
+  const rib = i % 4 === 0;
+  const ring = new THREE.Mesh(rib ? ribGeo : ringGeo, rib ? ribMat : ringMat);
+  ring.position.z = -i * config.ringSpacing;
+  scene.add(ring);
+  state.rings.push(ring);
+}
+
+// rails run the length of the tunnel and turn with it
+const rails = new THREE.Group();
+const railGeo = new THREE.BoxGeometry(0.09, 0.09, tunnelLength, 1, 1, 48);
+const railMat = glow(C.deep, 0.9);
+for (let i = 0; i < config.railCount; i++) {
+  const a = (i / config.railCount) * Math.PI * 2;
+  const rail = new THREE.Mesh(railGeo, railMat);
+  rail.position.set((config.radius + 0.15) * Math.cos(a), (config.radius + 0.15) * Math.sin(a), -tunnelLength / 2 - 1);
+  rails.add(rail);
+}
+scene.add(rails);
+
+// speed lines
+const streakPos = new Float32Array(config.streaks * 6);
+const streakSeed = [];
+for (let i = 0; i < config.streaks; i++) {
+  const a = Math.random() * Math.PI * 2, r = 1.2 + Math.random() * (config.radius - 1.6);
+  streakSeed.push({ x: r * Math.cos(a), y: r * Math.sin(a), z: -Math.random() * 150 });
+}
+const streakGeo = new THREE.BufferGeometry();
+streakGeo.setAttribute('position', new THREE.BufferAttribute(streakPos, 3));
+const streaks = new THREE.LineSegments(streakGeo, bendable(new THREE.LineBasicMaterial({ color: C.neon, transparent: true, opacity: 0.3 })));
+streaks.frustumCulled = false;
+scene.add(streaks);
+
+// materials for blocks and gems
+const blockMat = glow(C.block, 0.75), moverMat = glow(C.mover, 0.75), dropMat = glow(C.drop, 0.75);
+const edgeMat = bendable(new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 }));
+const gemGeo = new THREE.OctahedronGeometry(0.55), gemMat = glow(C.boost, 1);
+const agileGeo = new THREE.TetrahedronGeometry(0.7), agileMat = glow(C.agile, 1);
+
+// player: a small dart that lies on the wall, with its own light
+const player = new THREE.Group();
+const dartGeo = new THREE.ConeGeometry(0.4, 1.4, 4);
+dartGeo.rotateX(-Math.PI / 2);                          // nose points down the tunnel
+const playerMat = glow(C.player, 1);
+const dart = new THREE.Mesh(dartGeo, playerMat);
+dart.scale.set(1, 1.3, 1);
+const engine = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), glow(C.neon, 1.2));
+engine.position.z = 0.75;
+const playerLight = new THREE.PointLight(0xffe9a0, 0.9, 10);
+playerLight.position.set(0, -0.6, 0);
+player.add(dart, engine, playerLight);
+scene.add(player);
+
+// neon glow
+let composer = null, bloomPass = null;
+try {
+  if (THREE.EffectComposer && THREE.UnrealBloomPass) {
+    composer = new THREE.EffectComposer(renderer);
+    composer.addPass(new THREE.RenderPass(scene, camera));
+    bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(1, 1), config.bloomStrength, config.bloomRadius, config.bloomThreshold);
+    composer.addPass(bloomPass);
+  }
+} catch (err) { composer = null; }
+
+function resize() {
+  const w = host.clientWidth, h = host.clientHeight;
+  renderer.setSize(w, h, false);
+  if (composer) composer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------- game logic ----------
+const rand = (a, b) => a + Math.random() * (b - a);
+const angleDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b)); // wrapped to -PI..PI
+const playerRadius = () => config.radius - config.playerSize * 0.9 - 0.1;
+const sectorAngle = (n) => Math.PI / 2 - (n - 1) * Math.PI / 4; // 1 = top, then clockwise like a clock face
+
+// Player position in the ring plane. During a flip it crosses through the centre.
+function playerXY() {
+  const r = playerRadius() * (state.flipT < 0 ? 1 : Math.cos(Math.PI * state.flipT));
+  return { x: r * Math.cos(state.angle), y: r * Math.sin(state.angle) };
+}
+
+// A solid arc-shaped block, centred on angle 0, front face at z = 0.
+function arcGeometry(length) {
+  const R = config.radius, r = R - config.obstacleDepth;
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, R, -length / 2, length / 2, false);
+  shape.absarc(0, 0, r, length / 2, -length / 2, true);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: config.blockLength, bevelEnabled: false, curveSegments: 20 });
+  geo.translate(0, 0, -config.blockLength);
+  return geo;
+}
+
+function addObstacle({ angle, length, spin = 0, small = false, material = blockMat, z = config.spawnZ }) {
+  const geo = arcGeometry(length);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), edgeMat));   // bright outline
+  mesh.position.z = z;
+  mesh.rotation.z = angle;
+  scene.add(mesh);
+  const ob = { mesh, angle, length, spin, small, drag: small ? config.dragSmall : config.dragBig, fall: 0, fallY: 0, fallVel: 0, fallMax: 0 };
+  state.obstacles.push(ob);
+  return ob;
+}
+
+function spawnObstacle() {
+  const ramp = Math.min(1, Math.max(0, (state.time - config.movingAfter) / config.movingRamp));
+  const small = state.time > config.movingAfter && Math.random() < 0.2 + (config.movingChanceMax - 0.2) * ramp;
+  addObstacle({
+    angle: Math.random() * Math.PI * 2,
+    length: small ? rand(config.movingArcMin, config.movingArcMax) : rand(config.arcMin, config.arcMax),
+    spin: small ? rand(config.movingSpinMin, config.movingSpinMax) * (Math.random() < 0.5 ? -1 : 1) : 0,
+    small,
+    material: small ? moverMat : blockMat,
+  });
+}
+
+// Play with a friend: the dropper places a small block in one of 8 sectors.
+function dropBlock(n) {
+  if (state.mode !== 'playing' || state.game !== 'versus' || state.drops < 1) return;
+  state.drops -= 1;
+  addObstacle({ angle: sectorAngle(n), length: config.dropArc, small: true, material: dropMat, z: config.dropZ });
+  const label = sectorsEl.children[n - 1];
+  label.classList.add('hit');
+  setTimeout(() => label.classList.remove('hit'), 220);
+}
+
+function spawnPickup(z, type = 'boost') {
+  const angle = Math.random() * Math.PI * 2;
+  const mesh = type === 'agile' ? new THREE.Mesh(agileGeo, agileMat) : new THREE.Mesh(gemGeo, gemMat);
+  mesh.position.set(playerRadius() * Math.cos(angle), playerRadius() * Math.sin(angle), z);
+  scene.add(mesh);
+  state.pickups.push({ mesh, angle, type });
+}
+
+function removeObstacle(i) {
+  const ob = state.obstacles[i];
+  scene.remove(ob.mesh);
+  ob.mesh.children[0].geometry.dispose();
+  ob.mesh.geometry.dispose();
+  state.obstacles.splice(i, 1);
+}
+
+// Sliding, swinging and falling. Blocks are beads on the wall: gravity pulls them to the
+// bottom, wall friction drags them along with the spinning tunnel.
+function moveObstacle(ob, dt) {
+  if (ob.fall === 0) {
+    ob.spin += (-config.gravity * Math.cos(ob.angle) + ob.drag * (state.drumVel - ob.spin)) * dt;
+    ob.angle += ob.spin * dt;
+    const onCeiling = Math.sin(ob.angle) > 0.45;
+    if (ob.small && onCeiling && ob.mesh.position.z > config.fallZ) {
+      const rate = config.fallRate * (1 + config.fallShake * Math.abs(state.drumVel));
+      if (Math.random() < rate * dt) {
+        ob.fall = 1;
+        ob.fallMax = (2 * config.radius - config.obstacleDepth) * Math.sin(ob.angle); // straight down to the floor
+      }
+    }
+  } else if (ob.fall === 1) {
+    ob.fallVel += config.fallGravity * dt;
+    ob.fallY += ob.fallVel * dt;
+    if (ob.fallY >= ob.fallMax) { ob.fallY = ob.fallMax; ob.fall = 2; }
+  }
+  ob.mesh.rotation.z = ob.angle;
+  ob.mesh.position.y = -ob.fallY;
+}
+
+function hits(ob) {
+  const p = playerXY();
+  const x = p.x, y = p.y + ob.fallY;           // player in the block's own frame (it may have fallen)
+  const rad = Math.hypot(x, y), half = config.playerSize * 0.5;
+  if (rad + half < config.radius - config.obstacleDepth) return false; // inside the gap (or mid-flip)
+  if (rad - half > config.radius) return false;                        // outside a fallen block
+  const margin = half / Math.max(rad, 0.001);
+  return Math.abs(angleDiff(Math.atan2(y, x), ob.angle)) < ob.length / 2 + margin;
+}
+
+function collects(pk) {
+  const p = playerXY();
+  if (Math.hypot(p.x, p.y) < config.radius - config.obstacleDepth) return false; // mid-flip
+  return Math.abs(angleDiff(Math.atan2(p.y, p.x), pk.angle)) < config.pickupReach;
+}
+
+function reset() {
+  while (state.obstacles.length) removeObstacle(0);
+  for (const pk of state.pickups) scene.remove(pk.mesh);
+  state.pickups.length = 0;
+  state.boost = 0;
+  state.nextBoost = config.boostFirst;
+  state.agile = 0;
+  state.nextAgile = config.agileFirst;
+  state.drops = config.dropMax;
+  state.smashed = 0;
+  state.shake = 0;
+  state.time = 0;
+  state.speed = config.startSpeed;
+  state.distance = 0;
+  state.angle = -Math.PI / 2;
+  state.flipT = -1;
+  state.drumVel = 0;
+  state.nextSpawn = 0;
+}
+
+// Moves the scenery towards the camera. Used by the game and by the idle drift behind the menus.
+function scroll(step) {
+  for (const ring of state.rings) {
+    ring.position.z += step;
+    if (ring.position.z > 1) ring.position.z -= tunnelLength;
+  }
+  wallTex.offset.y -= step / wallTile;
+  const len = 0.4 + step * 1.6;
+  for (let i = 0; i < streakSeed.length; i++) {
+    const s = streakSeed[i];
+    s.z += step * 1.25;
+    if (s.z > 1) s.z -= 150;
+    streakPos.set([s.x, s.y, s.z, s.x, s.y, s.z - len], i * 6);
+  }
+  streakGeo.attributes.position.needsUpdate = true;
+}
+
+function update(dt) {
+  state.clock += dt;
+  state.shake = Math.max(0, state.shake - dt);
+  if (state.mode !== 'playing') {
+    state.drumVel *= Math.max(0, 1 - 4 * dt);
+    if (state.mode !== 'dead') scroll(config.idleSpeed * dt);   // gentle drift behind the menus
+    return;
+  }
+  state.time += dt;
+  state.boost = Math.max(0, state.boost - dt);
+  state.agile = Math.max(0, state.agile - dt);
+  const boosted = state.boost > 0;
+  state.speed = Math.min(config.maxSpeed, config.startSpeed + config.accel * state.time) * (boosted ? config.boostSpeed : 1);
+  const step = state.speed * dt;
+  state.distance += step;
+  if (state.game === 'versus') state.drops = Math.min(config.dropMax, state.drops + dt / config.dropRecharge);
+
+  // player, and the tunnel spinning the other way
+  const turnSpeed = config.rotateSpeed * (boosted ? config.boostRotate : 1) * (state.agile > 0 ? config.agileRotate : 1);
+  const dir = (state.keys.right ? 1 : 0) - (state.keys.left ? 1 : 0);
+  state.angle += dir * turnSpeed * dt;
+  state.drumVel += (-dir * turnSpeed * config.drumFactor - state.drumVel) * Math.min(1, 8 * dt);
+  state.drumAngle += state.drumVel * dt;
+  if (state.flipT >= 0) {
+    state.flipT += dt / config.flipTime;
+    if (state.flipT >= 1) { state.flipT = -1; state.angle += Math.PI; }
+  }
+
+  scroll(step);
+
+  // spawning
+  if (state.distance >= state.nextSpawn) {
+    spawnObstacle();
+    const gap = Math.max(config.gapMin, config.obstacleGap - config.gapShrink * state.time) * (state.game === 'versus' ? config.versusGapMult : 1);
+    if (state.distance >= state.nextBoost) {
+      spawnPickup(config.spawnZ - gap / 2); // halfway between two obstacles
+      state.nextBoost = state.distance + rand(config.boostEveryMin, config.boostEveryMax);
+    } else if (state.distance >= state.nextAgile) {
+      spawnPickup(config.spawnZ - gap / 2, 'agile');
+      state.nextAgile = state.distance + rand(config.agileEveryMin, config.agileEveryMax);
+    }
+    state.nextSpawn += gap;
+  }
+
+  // obstacles
+  for (let i = state.obstacles.length - 1; i >= 0; i--) {
+    const ob = state.obstacles[i];
+    const before = ob.mesh.position.z;
+    ob.mesh.position.z += step;
+    moveObstacle(ob, dt);
+    if (before < config.playerZ && ob.mesh.position.z >= config.playerZ && hits(ob)) {
+      if (!boosted) { die(); return; }
+      state.smashed++;            // boost smashes straight through
+      state.shake = 0.15;
+      removeObstacle(i);
+      continue;
+    }
+    if (ob.mesh.position.z > 1 + config.blockLength) removeObstacle(i);
+  }
+
+  // pickups
+  for (let i = state.pickups.length - 1; i >= 0; i--) {
+    const pk = state.pickups[i];
+    const before = pk.mesh.position.z;
+    pk.mesh.position.z += step;
+    pk.mesh.rotation.x += 3 * dt;
+    pk.mesh.rotation.y += 4 * dt;
+    const got = before < config.playerZ && pk.mesh.position.z >= config.playerZ && collects(pk);
+    if (got && pk.type === 'agile') state.agile = config.agileTime;
+    else if (got) state.boost = config.boostTime;
+    if (got || pk.mesh.position.z > 1) {
+      scene.remove(pk.mesh);
+      state.pickups.splice(i, 1);
+    }
+  }
+}
+
+function render() {
+  const t = state.clock;
+  const p = playerXY();
+  player.position.set(p.x, p.y, config.playerZ);
+  player.rotation.z = state.angle - Math.PI / 2 + (state.flipT < 0 ? 0 : Math.PI * state.flipT);  // rolls over during a flip
+  engine.scale.setScalar(1 + 0.25 * Math.sin(t * 30));
+  rails.rotation.z = wall.rotation.z = state.drumAngle;
+
+  // the bend wanders slowly; the camera leans into the spin and shakes on impact
+  bend.value.set(Math.sin(t * config.curveSpeed) + 0.4 * Math.sin(t * config.curveSpeed * 2.7 + 1), 0.7 * Math.cos(t * config.curveSpeed * 0.8)).multiplyScalar(config.curve);
+  const k = calm ? 0 : state.shake / config.shakeTime;
+  camera.position.set((Math.random() - 0.5) * k, (Math.random() - 0.5) * k, 0);
+  camera.rotation.z += ((calm ? 0 : state.drumVel * config.cameraRoll) - camera.rotation.z) * 0.1;
+
+  // boost look: green tunnel, white player, wider view; blinks in the last second
+  const boosted = state.boost > 0;
+  const lit = boosted && (state.boost > 1 || Math.floor(state.boost * 10) % 2 === 0);
+  const agile = state.agile > 0 && (state.agile > 1 || Math.floor(state.agile * 10) % 2 === 0);
+  ringMat.emissive.copy(lit ? C.boost : C.neon);
+  streaks.material.color.copy(lit ? C.boost : C.neon);
+  playerMat.emissive.copy(lit ? C.white : agile ? C.agile : C.player);
+  playerLight.color.copy(lit ? C.boost : agile ? C.agile : C.player);
+  const fov = boosted ? 95 : 75;
+  if (Math.abs(camera.fov - fov) > 0.1) { camera.fov += (fov - camera.fov) * 0.12; camera.updateProjectionMatrix(); }
+
+  scoreEl.textContent = Math.floor(state.distance);
+  speedEl.textContent = state.speed.toFixed(0);
+  boostEl.hidden = !boosted;
+  if (boosted) boostTimeEl.textContent = state.boost.toFixed(1);
+  agileEl.hidden = state.agile <= 0;
+  if (state.agile > 0) agileTimeEl.textContent = state.agile.toFixed(1);
+  if (state.game === 'versus') {
+    const ready = Math.floor(state.drops);
+    pipsEl.textContent = '●'.repeat(ready) + '○'.repeat(config.dropMax - ready);
+    sectorsEl.classList.toggle('empty', ready < 1);   // keys dim while there is nothing to drop
+  }
+
+  if (composer && config.bloom) composer.render(); else renderer.render(scene, camera);
+}
+
+// ---------- screens and flow ----------
+const $ = (id) => document.getElementById(id);
+const msg = $('msg'), msgTitle = $('msgTitle'), msgText = $('msgText'), menuEl = $('menu'), legendEl = $('legend'), bestEl = $('best');
+const scoreEl = $('score'), speedEl = $('speed'), boostEl = $('boost'), boostTimeEl = $('boostTime');
+const agileEl = $('agile'), agileTimeEl = $('agileTime'), hintEl = $('hint'), flashEl = $('flash');
+const roundLabel = $('roundLabel'), bestHud = $('bestHud'), dropsLabel = $('dropsLabel'), pipsEl = $('pips'), sectorsEl = $('sectors');
+
+for (let n = 1; n <= 8; n++) {
+  const label = document.createElement('span');
+  label.textContent = n;
+  label.style.left = 'calc(50% + ' + (47 * Math.cos(sectorAngle(n))).toFixed(2) + 'vmin)';
+  label.style.top = 'calc(50% - ' + (47 * Math.sin(sectorAngle(n))).toFixed(2) + 'vmin)';
+  sectorsEl.appendChild(label);
+}
+
+try { state.best = Number(localStorage.getItem('tunnelflip.best')) || 0; } catch (err) { state.best = 0; }
+function saveBest() { try { localStorage.setItem('tunnelflip.best', String(state.best)); } catch (err) { /* storage unavailable */ } }
+
+function replay(el) { el.classList.remove('go'); void el.offsetWidth; el.classList.add('go'); }
+
+function show(title, text, { menu = false } = {}) {
+  msgTitle.textContent = title;
+  msgText.innerHTML = text;
+  msgText.hidden = !text;
+  menuEl.hidden = legendEl.hidden = !menu;
+  bestEl.hidden = !(menu && state.best > 0);
+  bestEl.textContent = 'Best run ' + state.best + ' m';
+  msg.hidden = false;
+}
+
+// Right-hand HUD: best distance in solo, round and drops when playing with a friend.
+function setHud(game) {
+  const versus = game === 'versus';
+  sectorsEl.hidden = dropsLabel.hidden = pipsEl.hidden = !versus;
+  bestHud.hidden = versus;
+  roundLabel.textContent = versus ? 'Round ' + state.versus.round + ' of 2 · P' + state.versus.round + ' runs' : 'Best';
+  bestHud.textContent = state.best + ' m';
+}
+
+function showMenu() {
+  reset();
+  state.mode = 'menu';
+  state.game = 'solo';
+  setHud('solo');
+  show('Tunnel Flip', 'Ride the wall. Dodge what slides, swings and falls.', { menu: true });
+}
+
+function chooseGame(game) {
+  state.game = game;
+  if (game === 'solo') { setHud('solo'); startRun(); return; }
+  state.versus = { round: 1, dist: [0, 0] };
+  readyRound();
+}
+
+// Play with a friend: show who does what, wait for Space.
+function readyRound() {
+  reset();
+  state.mode = 'ready';
+  const runner = state.versus.round, dropper = 3 - runner;
+  setHud('versus');
+  show('Round ' + runner,
+    'Player ' + runner + ' runs: <kbd>&larr;</kbd> <kbd>&rarr;</kbd> and <kbd>Space</kbd><br>' +
+    'Player ' + dropper + ' drops blocks: keys <kbd>1</kbd> to <kbd>8</kbd> match the numbers around the tunnel<br>' +
+    'Whoever runs further wins. Press <kbd>Space</kbd> to start.');
+}
+
+function startRun() {
+  reset();
+  state.mode = 'playing';
+  msg.hidden = true;
+  if (state.game === 'solo') replay(hintEl); else hintEl.classList.remove('go');   // the round screen already explains the keys
+}
+
+function die() {
+  state.mode = 'dead';
+  state.shake = config.shakeTime;
+  if (!calm) replay(flashEl);
+  hintEl.classList.remove('go');
+  const d = Math.floor(state.distance);
+  if (state.game === 'solo') {
+    const record = d > state.best;
+    if (record) { state.best = d; saveBest(); bestHud.textContent = d + ' m'; }
+    show('Crashed', '<b>' + d + ' m</b><br>' + (record ? '<span class="new">NEW BEST</span><br>' : 'Best ' + state.best + ' m<br>') +
+      '<kbd>R</kbd> run again &nbsp; <kbd>M</kbd> menu');
+    return;
+  }
+  const v = state.versus;
+  v.dist[v.round - 1] = d;
+  if (v.round === 1) {
+    show('Player 1: ' + d + ' m', 'Swap seats. Press <kbd>Space</kbd> for round 2.');
+  } else {
+    const [a, b] = v.dist;
+    const title = a === b ? 'Draw' : 'Player ' + (a > b ? 1 : 2) + ' wins';
+    show(title, 'Player 1: ' + a + ' m &nbsp;·&nbsp; Player 2: ' + b + ' m<br><kbd>R</kbd> rematch &nbsp; <kbd>M</kbd> menu');
+  }
+}
+
+// Space / click: the "continue" action for whatever screen is showing.
+function advance() {
+  if (state.mode === 'ready') startRun();
+  else if (state.mode === 'dead' && state.game === 'versus' && state.versus.round === 1) { state.versus.round = 2; readyRound(); }
+}
+
+function restart() {
+  if (state.mode === 'menu') return;
+  if (state.game === 'versus') chooseGame('versus'); else startRun();
+}
+
+// ---------- input ----------
+window.addEventListener('keydown', (e) => {
+  const digit = /^(Digit|Numpad)([1-8])$/.exec(e.code);
+  if (e.code === 'ArrowLeft') state.keys.left = true;
+  else if (e.code === 'ArrowRight') state.keys.right = true;
+  else if (e.code === 'Space') {
+    if (state.mode === 'playing') { if (state.flipT < 0 && !e.repeat) state.flipT = 0; }
+    else if (!e.repeat) advance();
+  }
+  else if (e.code === 'KeyR') restart();
+  else if (e.code === 'KeyM' || e.code === 'Escape') showMenu();
+  else if (e.code === 'KeyB') config.bloom = !config.bloom;
+  else if (digit && !e.repeat) {
+    const n = Number(digit[2]);
+    if (state.mode === 'menu') { if (n === 1) chooseGame('solo'); else if (n === 2) chooseGame('versus'); }
+    else dropBlock(n);
+  }
+  else return;
+  e.preventDefault();
+});
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'ArrowLeft') state.keys.left = false;
+  if (e.code === 'ArrowRight') state.keys.right = false;
+});
+$('btnSolo').addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); chooseGame('solo'); });
+$('btnVersus').addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); chooseGame('versus'); });
+msg.addEventListener('click', () => { window.focus(); advance(); });
+
+// ---------- loop ----------
+showMenu();
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
