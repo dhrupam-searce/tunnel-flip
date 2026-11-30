@@ -64,9 +64,10 @@ body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--di
 }
 #sectors.empty span { opacity: 0.3; }
 #sectors.remote span { pointer-events: auto; cursor: pointer; }
-#msgText .url { font-size: 1.25em; user-select: all; }
-#msgText .copy { font: inherit; font-size: 14px; margin-left: 10px; padding: 5px 12px; color: var(--fg); background: var(--panel); border: 1px solid var(--neon); border-radius: 6px; cursor: pointer; box-shadow: 0 0 8px rgba(25, 184, 255, 0.4); vertical-align: middle; }
-#msgText .copy:hover, #msgText .copy:focus-visible { outline: none; background: var(--neon); color: var(--bg); }
+#msg .url { user-select: all; }
+#msgText .url { font-size: 1.25em; }
+#msg .copy { font: inherit; font-size: 14px; margin-left: 10px; padding: 5px 12px; color: var(--fg); background: var(--panel); border: 1px solid var(--neon); border-radius: 6px; cursor: pointer; box-shadow: 0 0 8px rgba(25, 184, 255, 0.4); vertical-align: middle; }
+#msg .copy:hover, #msg .copy:focus-visible { outline: none; background: var(--neon); color: var(--bg); }
 #sectors span.hit {
   transform: translate(-50%, -50%) scale(1.25); background: var(--drop); border-color: var(--fg); color: var(--bg);
   text-shadow: none; box-shadow: 0 0 26px var(--drop);
@@ -89,7 +90,7 @@ body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--di
   background: radial-gradient(ellipse at center, rgba(2, 3, 15, 0.82) 0%, rgba(2, 3, 15, 0.35) 60%, rgba(2, 3, 15, 0) 100%);
   text-align: center;
 }
-.panel { display: flex; flex-direction: column; align-items: center; gap: 18px; max-width: 960px; min-width: 0; }
+.panel { display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 960px; min-width: 0; }
 #msgTitle {
   margin: 0; font-size: clamp(40px, 9vw, 96px); font-weight: 800; line-height: 1;
   letter-spacing: 0.14em; margin-right: -0.14em; text-transform: uppercase; color: var(--fg);
@@ -118,6 +119,12 @@ body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--di
 #legend div { display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: center; align-items: center; }
 #legend span { display: inline-flex; align-items: center; gap: 8px; }
 #legend i { width: 12px; height: 12px; border-radius: 3px; background: var(--c); box-shadow: 0 0 10px var(--c); }
+#phone { display: flex; align-items: center; gap: 16px; text-align: left; padding: 10px 14px; background: rgba(5, 11, 36, 0.8); border: 1px solid rgba(25, 184, 255, 0.5); border-radius: 10px; max-width: 100%; }
+#qr { flex: none; width: 96px; height: 96px; background: #fff; border-radius: 6px; padding: 4px; }
+#qr svg { display: block; width: 100%; height: 100%; }
+.phoneText { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 14px; color: var(--dim); }
+.phoneText strong { color: var(--fg); letter-spacing: 0.1em; text-transform: uppercase; font-size: 15px; }
+.phoneText .url { font-family: var(--mono); color: var(--neon); font-weight: 400; overflow-wrap: anywhere; }
 #best { margin: 0; font-family: var(--mono); font-size: 14px; color: var(--dim); letter-spacing: 0.12em; text-transform: uppercase; }
 kbd {
   font-family: var(--mono); font-size: 0.95em; color: var(--fg);
@@ -165,6 +172,14 @@ kbd {
       </div>
     </div>
     <p id="best"></p>
+    <div id="phone" hidden>
+      <div id="qr"></div>
+      <div class="phoneText">
+        <strong>Phone controller</strong>
+        <span>Scan with a phone on the same Wi-Fi to steer the runner or drop blocks</span>
+        <span><b class="url" id="padUrl"></b><button type="button" class="copy" data-for="padUrl">Copy link</button></span>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -175,6 +190,7 @@ kbd {
 <script src="vendor/RenderPass.js"></script>
 <script src="vendor/ShaderPass.js"></script>
 <script src="vendor/UnrealBloomPass.js"></script>
+<script src="vendor/qrcode.js"></script>
 <script>
 'use strict';
 
@@ -713,7 +729,7 @@ function render() {
 
 // ---------- screens and flow ----------
 const $ = (id) => document.getElementById(id);
-const msg = $('msg'), msgTitle = $('msgTitle'), msgText = $('msgText'), menuEl = $('menu'), legendEl = $('legend'), bestEl = $('best');
+const msg = $('msg'), msgTitle = $('msgTitle'), msgText = $('msgText'), menuEl = $('menu'), legendEl = $('legend'), bestEl = $('best'), phoneEl = $('phone');
 const scoreEl = $('score'), speedEl = $('speed'), boostEl = $('boost'), boostTimeEl = $('boostTime');
 const agileEl = $('agile'), agileTimeEl = $('agileTime'), hintEl = $('hint'), flashEl = $('flash');
 const roundLabel = $('roundLabel'), bestHud = $('bestHud'), dropsLabel = $('dropsLabel'), pipsEl = $('pips'), sectorsEl = $('sectors');
@@ -736,6 +752,7 @@ function show(title, text, { menu = false } = {}) {
   msgText.innerHTML = text;
   msgText.hidden = !text;
   menuEl.hidden = legendEl.hidden = !menu;
+  phoneEl.hidden = !(menu && net.ok && role === 'host');
   bestEl.hidden = !(menu && state.best > 0);
   bestEl.textContent = 'Best run ' + state.best + ' m';
   msg.hidden = false;
@@ -826,7 +843,7 @@ function restart() {
 // The runner's laptop runs the whole game. The dropper's device (?role=drop) only draws what
 // the runner's game reports and sends "drop in sector n". server.py relays both directions.
 const role = new URLSearchParams(location.search).get('role') === 'drop' ? 'drop' : 'host';
-const net = { ok: false, info: null, peers: 0, pending: 0, lastSend: 0, lastSeen: 0, wasOnline: false };
+const net = { ok: false, info: null, peers: 0, pads: 0, pending: 0, lastSend: 0, lastPad: 0, lastSeen: 0, wasOnline: false };
 const remote = { angle: -Math.PI / 2, title: null, text: null, mode: '' };
 const r2 = (v) => Math.round(v * 100) / 100, r3 = (v) => Math.round(v * 1000) / 1000;
 
@@ -834,7 +851,7 @@ function lobbyText() {
   if (!net.ok) return 'Two-device play needs the small local server.<br>Run <kbd>python3 server.py</kbd> in the game folder, then open the address it prints.<br><kbd>M</kbd> menu';
   const url = 'http://' + net.info.ip + ':' + net.info.port + '/?role=drop';
   return 'You run on this screen: <kbd>&larr;</kbd> <kbd>&rarr;</kbd> and <kbd>Space</kbd><br>' +
-    'Your friend opens this on their device, same Wi-Fi:<br><b class="url" id="joinUrl">' + url + '</b><button type="button" class="copy" id="copyLink">Copy link</button><br>' +
+    'Your friend opens this on their device, same Wi-Fi:<br><b class="url" id="joinUrl">' + url + '</b><button type="button" class="copy" data-for="joinUrl">Copy link</button><br>' +
     (net.peers > 0 ? '<span class="new">FRIEND CONNECTED</span> &nbsp; Press <kbd>Space</kbd> to start.' : 'Waiting for your friend to join…');
 }
 
@@ -852,6 +869,10 @@ function snapshot() {
 // Runner's side: publish a snapshot a few times a second while a dropper is connected.
 function publish(now) {
   if (role !== 'host' || !net.ok) return;
+  if (net.pads > 0 && now - net.lastPad > 125) {         // phones that steer only need the basics, in any mode
+    net.lastPad = now;
+    fetch('/state?to=pad', { method: 'POST', body: JSON.stringify({ on: state.online, m: state.mode, g: state.game, d: Math.floor(state.distance) }) }).catch(() => {});
+  }
   const leaving = net.wasOnline && !state.online;        // one last "not playing" message, then silence
   net.wasOnline = state.online;
   if (!leaving && (!state.online || net.peers < 1 || net.pending > 2 || now - net.lastSend < 1000 / config.netRate)) return;
@@ -952,6 +973,32 @@ function startDropper() {
   show('Tunnel Flip', 'Connecting to the runner…');
 }
 
+// A phone that steers: hold/release for left and right, one button that flips or moves things along.
+function padInput(k) {
+  if (k === 'l1') state.keys.left = true;
+  else if (k === 'l0') state.keys.left = false;
+  else if (k === 'r1') state.keys.right = true;
+  else if (k === 'r0') state.keys.right = false;
+  else if (k === 'go') {
+    if (state.mode === 'playing') { if (state.flipT < 0) state.flipT = 0; }
+    else if (state.mode === 'menu') chooseGame('solo');
+    else if (state.mode === 'dead' && !(state.game === 'versus' && state.versus.round === 1)) restart();
+    else advance();
+  }
+}
+
+function showPhoneLink() {
+  const url = 'http://' + net.info.ip + ':' + net.info.port + '/pad.html';
+  $('padUrl').textContent = url;
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(url);
+    qr.make();
+    $('qr').innerHTML = qr.createSvgTag(4, 0);
+  } catch (err) { $('qr').hidden = true; }
+  phoneEl.hidden = state.mode !== 'menu';
+}
+
 async function connect() {
   try {
     if (!location.protocol.startsWith('http')) throw new Error('no server');
@@ -971,6 +1018,9 @@ async function connect() {
     else if (role === 'drop' && state.mode === 'menu') waitForRunner(WAITING);
   });
   es.addEventListener('drop', (e) => { if (state.online) dropBlock(Number(e.data)); });
+  es.addEventListener('pads', (e) => { net.pads = Number(e.data); if (net.pads < 1) state.keys.left = state.keys.right = false; });
+  es.addEventListener('input', (e) => { if (role === 'host') padInput(e.data); });
+  if (role === 'host') showPhoneLink();
   es.addEventListener('state', (e) => { if (role === 'drop') applySnapshot(JSON.parse(e.data)); });
 }
 
@@ -1004,17 +1054,17 @@ $('btnVersus').addEventListener('click', (e) => { e.stopPropagation(); e.current
 $('btnOnline').addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); chooseGame('online'); });
 msg.addEventListener('click', (e) => {
   window.focus();
-  if (e.target.id === 'copyLink') { copyLink(e.target); return; }      // must not start the round
-  if (e.target.id === 'joinUrl') return;                               // let people select the address
+  if (e.target.classList.contains('copy')) { copyLink(e.target); return; }   // must not start the round
+  if (e.target.classList.contains('url')) return;                            // let people select the address
   if (role === 'host') advance();
 });
 
 function copyLink(button) {
-  const text = document.getElementById('joinUrl').textContent;
+  const target = document.getElementById(button.dataset.for), text = target.textContent;
   const done = () => { button.textContent = 'Copied'; setTimeout(() => { button.textContent = 'Copy link'; }, 1500); };
   const fallback = () => {                                              // older browsers, or pages not on localhost/https
     const range = document.createRange();
-    range.selectNodeContents(document.getElementById('joinUrl'));
+    range.selectNodeContents(target);
     const sel = window.getSelection();
     sel.removeAllRanges(); sel.addRange(range);
     try { if (document.execCommand('copy')) done(); else button.textContent = 'Press Ctrl+C'; } catch (err) { button.textContent = 'Press Ctrl+C'; }

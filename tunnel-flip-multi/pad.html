@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Tunnel Flip Controller</title>
+<style>
+/* Phone controller. One screen, big touch targets, no 3D. Same neon-blue look as the game. */
+:root {
+  color-scheme: dark;
+  --bg: #02030f; --panel: #050b24; --fg: #e9fbff; --dim: #7f9bd1;
+  --neon: #19b8ff; --deep: #1447ff; --drop: #ff5a4d; --player: #ffc83d; --boost: #5dff9b;
+  --display: "Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+[hidden] { display: none !important; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg); font-family: var(--display);
+  overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+  display: flex; flex-direction: column; gap: 12px;
+}
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
+header strong { letter-spacing: 0.16em; text-transform: uppercase; font-size: 15px; text-shadow: 0 0 12px var(--neon); }
+#status { font-family: var(--mono); font-size: 13px; color: var(--dim); text-align: right; }
+#status.ok { color: var(--boost); }
+#switch { font: inherit; font-size: 13px; color: var(--dim); background: none; border: 1px solid var(--dim); border-radius: 6px; padding: 6px 10px; }
+main { flex: 1; min-height: 0; display: flex; }
+button.key {
+  font: inherit; color: var(--fg); background: var(--panel);
+  border: 2px solid var(--neon); border-radius: 18px;
+  box-shadow: 0 0 16px rgba(25, 184, 255, 0.45), inset 0 0 24px rgba(20, 71, 255, 0.3);
+  touch-action: none;
+}
+button.key.down { background: var(--neon); color: var(--bg); box-shadow: 0 0 34px var(--neon); }
+button.key:disabled { opacity: 0.3; }
+
+/* choose a role */
+#choose { flex: 1; flex-direction: column; justify-content: center; gap: 16px; }
+#choose p { margin: 0; text-align: center; color: var(--dim); }
+#choose button { padding: 26px 18px; font-size: 22px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+#choose button span { display: block; margin-top: 6px; font-size: 14px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--dim); }
+
+/* steer the runner */
+#run { flex: 1; display: grid; gap: 12px; grid-template: "info info" auto "go go" 1.1fr "left right" 1fr / 1fr 1fr; }
+#run .info { grid-area: info; text-align: center; font-family: var(--mono); font-size: 18px; color: var(--dim); }
+#run .info b { color: var(--fg); font-size: 28px; }
+#left { grid-area: left; } #right { grid-area: right; } #go { grid-area: go; }
+#left, #right { font-size: 64px; }
+#go { font-size: 34px; font-weight: 800; letter-spacing: 0.14em; border-color: var(--player); box-shadow: 0 0 18px rgba(255, 200, 61, 0.5), inset 0 0 24px rgba(255, 200, 61, 0.15); }
+#go.down { background: var(--player); box-shadow: 0 0 34px var(--player); }
+@media (orientation: landscape) {
+  #run { grid-template: "info info info" auto "left right go" 1fr / 1fr 1fr 1.2fr; }
+}
+
+/* drop blocks */
+#drop { flex: 1; align-items: center; justify-content: center; }
+#ring { position: relative; width: min(100%, 100vh - 90px, 560px); aspect-ratio: 1; max-width: 100%; }
+#ring button { position: absolute; width: 24%; height: 24%; transform: translate(-50%, -50%); border-radius: 50%; font-family: var(--mono); font-size: clamp(22px, 8vmin, 44px); font-weight: 700; border-color: var(--drop); box-shadow: 0 0 16px rgba(255, 90, 77, 0.45), inset 0 0 20px rgba(255, 90, 77, 0.2); }
+#ring button.down { background: var(--drop); box-shadow: 0 0 34px var(--drop); }
+#centre { position: absolute; inset: 30%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; }
+#pips { font-size: clamp(22px, 7vmin, 38px); letter-spacing: 0.2em; color: var(--neon); text-shadow: 0 0 12px var(--neon); }
+#dropInfo { font-size: 13px; color: var(--dim); line-height: 1.4; }
+#dropInfo b { color: var(--fg); font-family: var(--mono); }
+</style>
+</head>
+<body>
+<header>
+  <strong>Tunnel Flip</strong>
+  <span id="status">Connecting…</span>
+  <button id="switch" type="button" hidden>Switch</button>
+</header>
+<main>
+  <div id="choose" style="display:flex">
+    <p>Use this phone to…</p>
+    <button class="key" id="pickRun" type="button">Steer<span>Rotate and flip the runner on the big screen</span></button>
+    <button class="key" id="pickDrop" type="button">Drop blocks<span>Play against the runner in Two devices mode</span></button>
+  </div>
+  <div id="run" hidden>
+    <div class="info"><b id="dist">0</b> m</div>
+    <button class="key" id="go" type="button">START</button>
+    <button class="key" id="left" type="button" aria-label="Rotate left">&#9664;</button>
+    <button class="key" id="right" type="button" aria-label="Rotate right">&#9654;</button>
+  </div>
+  <div id="drop" hidden style="display:flex">
+    <div id="ring">
+      <div id="centre"><span id="pips"></span><span id="dropInfo"></span></div>
+    </div>
+  </div>
+</main>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const statusEl = $('status');
+const view = { choose: $('choose'), run: $('run'), drop: $('drop') };
+let as = new URLSearchParams(location.search).get('as');   // 'run' | 'drop' | null
+let es = null, hostHere = false, lastState = 0;
+const game = { on: false, m: 'menu', d: 0, dr: 0, g: 1 };
+const DROP_MAX = 3;
+
+const post = (path) => fetch(path, { method: 'POST', keepalive: true }).catch(() => {});
+const buzz = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (err) { /* not supported */ } };
+
+function setStatus(text, ok) { statusEl.textContent = text; statusEl.classList.toggle('ok', !!ok); }
+
+function showView(name) {
+  for (const key in view) { view[key].hidden = key !== name; view[key].style.display = key === name ? (key === 'run' ? 'grid' : 'flex') : ''; }
+  $('switch').hidden = name === 'choose';
+}
+
+// ---------- steer ----------
+function hold(button, down, up) {
+  const press = (e) => { e.preventDefault(); if (button.classList.contains('down')) return; button.classList.add('down'); buzz(10); post('/input?k=' + down); };
+  const release = (e) => { if (e) e.preventDefault(); if (!button.classList.contains('down')) return; button.classList.remove('down'); if (up) post('/input?k=' + up); };
+  button.addEventListener('pointerdown', (e) => { try { button.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ } press(e); });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) button.addEventListener(type, release);
+  button.addEventListener('contextmenu', (e) => e.preventDefault());
+  return release;
+}
+const releaseLeft = hold($('left'), 'l1', 'l0');
+const releaseRight = hold($('right'), 'r1', 'r0');
+const releaseGo = hold($('go'), 'go', null);
+function letGo() { releaseLeft(); releaseRight(); releaseGo(); }
+document.addEventListener('visibilitychange', () => { if (document.hidden && as === 'run') { letGo(); post('/input?k=l0'); post('/input?k=r0'); } });
+
+function renderRun() {
+  $('dist').textContent = game.d;
+  const waitingSwap = game.m === 'dead' && game.g === 'versus';
+  $('go').textContent = game.m === 'playing' ? 'FLIP' : game.m === 'menu' ? 'START SOLO' : game.m === 'ready' ? 'START' : waitingSwap ? 'NEXT' : 'AGAIN';
+}
+
+// ---------- drop ----------
+const ring = $('ring');
+for (let n = 1; n <= 8; n++) {
+  const a = Math.PI / 2 - (n - 1) * Math.PI / 4;          // 1 = top, then clockwise, same as the game
+  const button = document.createElement('button');
+  button.type = 'button'; button.className = 'key'; button.textContent = n;
+  button.style.left = (50 + 38 * Math.cos(a)) + '%';
+  button.style.top = (50 - 38 * Math.sin(a)) + '%';
+  button.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (button.disabled) return;
+    game.dr -= 1;                                         // shown at once; the game has the final say
+    button.classList.add('down'); setTimeout(() => button.classList.remove('down'), 200);
+    buzz(15);
+    post('/drop?n=' + n);
+    renderDrop();
+  });
+  button.addEventListener('contextmenu', (e) => e.preventDefault());
+  ring.appendChild(button);
+}
+
+function renderDrop() {
+  const live = hostHere && game.on && game.m === 'playing';
+  const ready = live ? Math.max(0, Math.min(DROP_MAX, Math.floor(game.dr))) : 0;
+  $('pips').textContent = '●'.repeat(ready) + '○'.repeat(DROP_MAX - ready);
+  for (const button of ring.querySelectorAll('button')) button.disabled = !live || ready < 1;
+  const info = $('dropInfo');
+  info.textContent = '';
+  if (live) { const b = document.createElement('b'); b.textContent = game.d + ' m'; info.append('Runner at ', b); }
+  else if (!hostHere) info.textContent = 'Waiting for the game screen';
+  else if (!game.on) info.textContent = 'Ask the runner to choose Two devices';
+  else if (game.m === 'ready') info.textContent = 'Get ready. The runner starts the round.';
+  else info.textContent = 'Round over';
+}
+
+// ---------- connection ----------
+function render() { if (as === 'run') renderRun(); else if (as === 'drop') renderDrop(); }
+
+function connect() {
+  if (es) es.close();
+  game.on = false; game.m = 'menu';
+  es = new EventSource('/events/' + (as === 'run' ? 'pad' : 'drop'));
+  es.addEventListener('open', () => setStatus(hostHere ? 'Connected' : 'Waiting for the game screen', hostHere));
+  es.addEventListener('error', () => setStatus('Reconnecting…'));
+  es.addEventListener('peers', (e) => { hostHere = Number(e.data) > 0; setStatus(hostHere ? 'Connected' : 'Waiting for the game screen', hostHere); render(); });
+  es.addEventListener('state', (e) => {
+    const s = JSON.parse(e.data);
+    lastState = Date.now();
+    game.on = !!s.on; game.m = s.m; game.d = Math.floor(s.d || 0);
+    game.g = typeof s.g === 'string' ? s.g : 'versus';
+    if (typeof s.dr === 'number') game.dr = s.dr;
+    render();
+  });
+  render();
+}
+// Two devices mode goes quiet when the runner leaves it: treat silence as "not playing".
+setInterval(() => { if (as === 'drop' && game.on && Date.now() - lastState > 2500) { game.on = false; render(); } }, 1000);
+
+function pick(role) {
+  as = role;
+  history.replaceState(null, '', '?as=' + role);
+  showView(role);
+  connect();
+}
+$('pickRun').addEventListener('click', () => pick('run'));
+$('pickDrop').addEventListener('click', () => pick('drop'));
+$('switch').addEventListener('click', () => { letGo(); if (as === 'run') { post('/input?k=l0'); post('/input?k=r0'); } if (es) es.close(); es = null; as = null; history.replaceState(null, '', location.pathname); showView('choose'); setStatus('Choose a role'); });
+
+fetch('/info').then((r) => r.json()).then((info) => {
+  if (!info.tunnelFlip) throw new Error('not the game server');
+  if (as === 'run' || as === 'drop') pick(as); else { showView('choose'); setStatus('Choose a role'); }
+}).catch(() => { showView('choose'); setStatus('No game server here'); $('pickRun').disabled = $('pickDrop').disabled = true; });
+</script>
+</body>
+</html>

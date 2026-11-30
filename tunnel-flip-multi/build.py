@@ -7,6 +7,7 @@ root = pathlib.Path(__file__).parent
 src = (root / "index.html").read_text()
 CDN = {
     "three.min.js": "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js",
+    "qrcode.js": "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js",
     "CopyShader.js": "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js",
     "LuminosityHighPassShader.js": "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js",
 }
